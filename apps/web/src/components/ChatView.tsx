@@ -377,7 +377,12 @@ import {
   type ComposerPromptHistory,
 } from "./chat/composerPromptHistory";
 import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
-import { ExpandedImageDialogHost, openExpandedImagePreview } from "./chat/ExpandedImageDialog";
+import {
+  closeExpandedImagePreview,
+  ExpandedImageDialogHost,
+  openExpandedImagePreview,
+} from "./chat/ExpandedImageDialog";
+import { MediaComposerActionsContext, type ImageCommentTarget } from "./media/MediaActions";
 import { pendingDraftWork } from "./chat/pendingDraftWork";
 import {
   BranchRestoreConfirmHost,
@@ -3836,6 +3841,34 @@ export default function ChatView(props: ChatViewProps) {
         pendingDraftWork.end(draftKey);
       });
   });
+  const onCommentOnImage = useStableCallback(async (target: ImageCommentTarget) => {
+    if (!canAttachPreviewFile) return;
+    closeExpandedImagePreview();
+    await onAttachPreviewFile(target.readFile);
+    const citationText = target.source.name.trim() || "image";
+    const citation: AssistantCitation = {
+      version: 1,
+      environmentId,
+      threadId,
+      messageId: MessageId.make(target.messageId ?? "image"),
+      text: citationText,
+      start: 0,
+      end: citationText.length,
+      prefix: "",
+      suffix: "",
+    };
+    if (target.sourceAnchor) {
+      composerRef.current?.citeAssistantText(citation, target.sourceAnchor);
+    } else {
+      composerRef.current?.insertTextAtEnd(formatAssistantCitationForComposer(citation), {
+        ensureLeadingBoundary: true,
+      });
+      composerRef.current?.focusAtEnd();
+    }
+  });
+  const mediaComposerActions = canAttachPreviewFile
+    ? { onAttachFile: onAttachPreviewFile, onCommentOnImage }
+    : {};
   const steerShortcuts = effectiveShortcutsForCommand(keybindings, "thread.steerQueuedMessage", {
     context: { terminalFocus: false },
   });
@@ -5022,6 +5055,7 @@ export default function ChatView(props: ChatViewProps) {
       <ExpandedImageDialogHost
         threadKey={routeThreadKey}
         onAttachFile={canAttachPreviewFile ? onAttachPreviewFile : undefined}
+        onCommentOnImage={canAttachPreviewFile ? onCommentOnImage : undefined}
       />
     </div>
   );
@@ -5032,7 +5066,9 @@ export default function ChatView(props: ChatViewProps) {
       checkpoints={serverProjection?.checkpoints}
       checkpointScopes={serverProjection?.checkpointScopes}
     >
-      {content}
+      <MediaComposerActionsContext value={mediaComposerActions}>
+        {content}
+      </MediaComposerActionsContext>
     </FileMetadataThreadProvider>
   );
 }
