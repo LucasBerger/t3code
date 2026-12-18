@@ -697,6 +697,7 @@ function ComposerCitationNodeView({ node, editor, getPos }: NodeViewProps) {
     // A read-only composer (dictation) can still receive a new citation, so Cancel must undo it.
     const chain = editor.chain();
     (editor.isEditable ? chain.focus() : chain).deleteRange({ from, to }).run();
+    commentTarget?.sourceAnchor?.onCancel?.();
   };
 
   const sentRef = useRef(false);
