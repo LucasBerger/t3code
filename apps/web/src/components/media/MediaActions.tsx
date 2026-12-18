@@ -52,7 +52,7 @@ export interface MediaComposerActions {
 
 export const MediaComposerActionsContext = createContext<MediaComposerActions>({});
 
-function buildImageCitationAnchor(element: HTMLElement): {
+export function buildImageCitationAnchor(element: HTMLElement): {
   sourceAnchor?: AssistantCitationSourceAnchor | undefined;
   messageId?: string | undefined;
 } {
@@ -64,7 +64,7 @@ function buildImageCitationAnchor(element: HTMLElement): {
   if (!viewport || !element.ownerDocument?.createRange) return { messageId };
   const range = element.ownerDocument.createRange();
   range.selectNode(element);
-  return { sourceAnchor: { source, range, viewport }, messageId };
+  return { sourceAnchor: { source, range, viewport, highlight: false }, messageId };
 }
 
 type MediaMenuActionId = MediaActionId | "add-to-chat" | "comment-on-image";

@@ -19,6 +19,7 @@ import { resolveExternalWebLinkHost } from "./externalLinkContextMenu";
 import { useAssetUrlRefresh, useAssetUrlState } from "../../assets/assetUrls";
 import { OpenMediaLink } from "../media/OpenMediaLink";
 import {
+  buildImageCitationAnchor,
   MediaActions,
   type ImageCommentTarget,
   type MediaActionSource,
@@ -92,6 +93,7 @@ function AttachPreviewFileButton(props: {
 function CommentOnImageButton(props: {
   readonly source: MediaActionSource;
   readonly disabled: boolean;
+  readonly anchorElement?: HTMLElement | null | undefined;
   readonly onComment: (target: ImageCommentTarget) => void;
 }) {
   const gt = useGT();
@@ -107,7 +109,15 @@ function CommentOnImageButton(props: {
           aria-disabled={disabled}
           onClick={() => {
             if (disabled) return;
-            props.onComment({ source: props.source, readFile: readAttachmentFile });
+            const citationTarget = props.anchorElement?.isConnected
+              ? buildImageCitationAnchor(props.anchorElement)
+              : undefined;
+            props.onComment({
+              source: props.source,
+              readFile: readAttachmentFile,
+              sourceAnchor: citationTarget?.sourceAnchor,
+              messageId: citationTarget?.messageId,
+            });
           }}
           size="icon"
           variant="media-action"
@@ -428,6 +438,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
               {!isVideo && onCommentOnImage ? (
                 <CommentOnImageButton
                   source={actionsSource}
+                  anchorElement={returnFocus.target}
                   disabled={
                     (item.src === null && actionsSource.asset === undefined) ||
                     failedImageSrc === item.src

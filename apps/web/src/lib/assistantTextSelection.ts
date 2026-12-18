@@ -20,6 +20,10 @@ export type AssistantCitationSourceAnchor = {
   viewport: HTMLElement;
   /** Where Cite was clicked, relative to `source`. */
   clickedAt?: { x: number; y: number };
+  /** Defaults to true; false skips the CSS highlight overlay (e.g. for image citations). */
+  highlight?: boolean;
+  /** Called if a newly inserted citation is canceled before being saved. */
+  onCancel?: () => void;
 };
 
 export function findAssistantCitationSourceAnchor(

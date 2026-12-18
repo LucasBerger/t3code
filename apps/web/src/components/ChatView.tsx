@@ -3793,7 +3793,25 @@ export default function ChatView(props: ChatViewProps) {
   const onCommentOnImage = useStableCallback(async (target: ImageCommentTarget) => {
     if (!canAttachPreviewFile) return;
     closeExpandedImagePreview();
+    const draftStore = useComposerDraftStore.getState();
+    const beforeImageIds = new Set(
+      (draftStore.getComposerDraft(composerDraftTarget)?.images ?? []).map((image) => image.id),
+    );
     await onAttachPreviewFile(target.readFile);
+    const addedImageIds = (
+      useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.images ?? []
+    )
+      .filter((image) => !beforeImageIds.has(image.id))
+      .map((image) => image.id);
+    const onCancel =
+      addedImageIds.length > 0
+        ? () => {
+            const store = useComposerDraftStore.getState();
+            for (const imageId of addedImageIds) {
+              store.removeImage(composerDraftTarget, imageId);
+            }
+          }
+        : undefined;
     const citationText = target.source.name.trim() || "image";
     const citation: AssistantCitation = {
       version: 1,
@@ -3806,14 +3824,23 @@ export default function ChatView(props: ChatViewProps) {
       prefix: "",
       suffix: "",
     };
-    if (target.sourceAnchor) {
-      composerRef.current?.citeAssistantText(citation, target.sourceAnchor);
-    } else {
-      composerRef.current?.insertTextAtEnd(formatAssistantCitationForComposer(citation), {
-        ensureLeadingBoundary: true,
-      });
-      composerRef.current?.focusAtEnd();
-    }
+    const fallbackRange = document.createRange();
+    fallbackRange.selectNodeContents(document.body);
+    const sourceAnchor: AssistantCitationSourceAnchor = target.sourceAnchor?.source.isConnected
+      ? {
+          ...target.sourceAnchor,
+          highlight: false,
+          ...(onCancel ? { onCancel } : {}),
+        }
+      : {
+          // A disconnected anchor falls back to anchoring the popover on the citation chip itself.
+          source: document.createElement("span"),
+          range: fallbackRange,
+          viewport: document.documentElement,
+          highlight: false,
+          ...(onCancel ? { onCancel } : {}),
+        };
+    composerRef.current?.citeAssistantText(citation, sourceAnchor);
   });
   const mediaComposerActions = canAttachPreviewFile
     ? { onAttachFile: onAttachPreviewFile, onCommentOnImage }
