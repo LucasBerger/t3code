@@ -52,7 +52,7 @@ export interface MediaComposerActions {
 
 export const MediaComposerActionsContext = createContext<MediaComposerActions>({});
 
-function buildImageCitationAnchor(element: HTMLElement): {
+export function buildImageCitationAnchor(element: HTMLElement): {
   sourceAnchor?: AssistantCitationSourceAnchor | undefined;
   messageId?: string | undefined;
 } {
@@ -64,7 +64,7 @@ function buildImageCitationAnchor(element: HTMLElement): {
   if (!viewport || !element.ownerDocument?.createRange) return { messageId };
   const range = element.ownerDocument.createRange();
   range.selectNode(element);
-  return { sourceAnchor: { source, range, viewport }, messageId };
+  return { sourceAnchor: { source, range, viewport, highlight: false }, messageId };
 }
 
 type MediaMenuActionId = MediaActionId | "add-to-chat" | "comment-on-image";
@@ -201,8 +201,15 @@ export function MediaActions({
   const composerActions = use(MediaComposerActionsContext);
   const onAttachFile = allowComposerActions ? composerActions.onAttachFile : undefined;
   const onCommentOnImage = allowComposerActions ? composerActions.onCommentOnImage : undefined;
-  const { save, copyImage, canCopyFile, copyFile, readAttachmentFile, canReadMedia, assertCanReadMedia } =
-    useMediaActions(source);
+  const {
+    save,
+    copyImage,
+    canCopyFile,
+    copyFile,
+    readAttachmentFile,
+    canReadMedia,
+    assertCanReadMedia,
+  } = useMediaActions(source);
   const [tooltipOpen, setTooltipOpen] = useState(false);
   const menuOpen = useRef(false);
   const reference = source.reference;
