@@ -61,3 +61,20 @@ it("masks pasted and streamed credentials without editing the underlying message
   preview.remove();
   await expectMasked();
 });
+
+it("masks email edits without mutating ProseMirror's document", async () => {
+  const editor = document.createElement("div");
+  editor.className = "ProseMirror";
+  editor.contentEditable = "true";
+  editor.innerHTML = "<p>helloexample.com</p>";
+  document.body.append(editor);
+  using _editor = { [Symbol.dispose]: () => editor.remove() };
+  const stop = maskBroadcastText(document);
+  using _mask = { [Symbol.dispose]: () => stop?.() };
+  const text = editor.querySelector("p")!.firstChild as Text;
+  text.insertData(5, "@");
+  await vi.waitFor(() => expect(CSS.highlights.get("broadcast")?.size).toBe(1));
+  expect(editor.innerHTML).toBe("<p>hello@example.com</p>");
+  text.deleteData(5, 1);
+  await vi.waitFor(() => expect(CSS.highlights.get("broadcast")?.size).toBe(0));
+});
