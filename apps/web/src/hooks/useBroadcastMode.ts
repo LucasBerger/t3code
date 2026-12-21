@@ -97,8 +97,10 @@ export function maskBroadcastText(doc: Document) {
               endOffset: Math.min(part.end, end) - part.start,
             });
             mask.add(range);
-            const owner =
+            const parent =
               part.node.parentElement ?? (root instanceof ShadowRoot ? root.host : null);
+            // ProseMirror redraws edited nodes on attribute changes, which would retrigger this observer.
+            const owner = parent?.closest(".ProseMirror") ? null : parent;
             owner?.toggleAttribute("data-broadcast-highlight", true);
             painted.push({ range, owner });
           }
