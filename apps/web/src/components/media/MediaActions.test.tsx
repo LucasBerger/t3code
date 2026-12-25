@@ -11,6 +11,14 @@ const state = vi.hoisted(() => ({
   png: vi.fn(),
   showMenu: vi.fn(),
   openFile: vi.fn(),
+  attachFile: vi.fn(),
+  commentOnImage: vi.fn(),
+  composerActions: {} as {
+    onAttachFile?: ((readFile: () => Promise<File>) => Promise<void>) | undefined;
+    onCommentOnImage?:
+      | ((target: { source: unknown; readFile: () => Promise<File> }) => void)
+      | undefined;
+  },
   clipboard: vi.fn(),
   copyText: vi.fn(),
   menuFinished: null as (() => void) | null,
@@ -22,6 +30,7 @@ vi.mock("gt-react", async (importOriginal) => {
 });
 vi.mock("react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react")>()),
+  use: () => state.composerActions,
   useCallback: <A,>(callback: A) => callback,
   useRef: <A,>(current: A) => ({ current }),
   useState: <A,>(initial: A) => [initial, () => {}],
@@ -118,6 +127,9 @@ beforeEach(() => {
   state.png.mockReset().mockResolvedValue(new Blob(["png"], { type: "image/png" }));
   state.showMenu.mockReset().mockResolvedValue(null);
   state.openFile.mockReset();
+  state.attachFile.mockReset().mockResolvedValue(undefined);
+  state.commentOnImage.mockReset();
+  state.composerActions = {};
   state.copyText.mockReset().mockResolvedValue(true);
   state.menuFinished = null;
   class TestClipboardItem {
@@ -184,3 +196,34 @@ it.each(["workspace-file"] as const)(
     expect(state.clipboard).not.toHaveBeenCalled();
   },
 );
+
+it("exposes Add to chat and Comment on image actions when composer actions are provided", async () => {
+  state.composerActions = {
+    onAttachFile: state.attachFile,
+    onCommentOnImage: state.commentOnImage,
+  };
+  const source: MediaActionSource = {
+    kind: "image",
+    name: "photo.png",
+    src: "https://host.test/photo.png",
+  };
+  state.showMenu.mockResolvedValueOnce("add-to-chat");
+  openMenu(source);
+  expect(state.showMenu).toHaveBeenCalledWith(
+    expect.arrayContaining([
+      expect.objectContaining({ id: "add-to-chat", disabled: false }),
+      expect.objectContaining({ id: "comment-on-image", disabled: false }),
+    ]),
+    { x: 1, y: 1 },
+    "mouse",
+  );
+  await vi.waitFor(() => expect(state.attachFile).toHaveBeenCalledOnce());
+
+  state.showMenu.mockResolvedValueOnce("comment-on-image");
+  openMenu(source);
+  await vi.waitFor(() =>
+    expect(state.commentOnImage).toHaveBeenCalledWith(
+      expect.objectContaining({ source, readFile: expect.any(Function) }),
+    ),
+  );
+});

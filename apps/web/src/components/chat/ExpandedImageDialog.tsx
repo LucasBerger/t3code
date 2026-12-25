@@ -6,6 +6,7 @@ import {
   ChevronRightIcon,
   ImageIcon,
   MessageSquarePlusIcon,
+  MessageSquareTextIcon,
   PencilIcon,
   TextIcon,
   XIcon,
@@ -17,7 +18,13 @@ import type { ExpandedImageItem, ExpandedImagePreview } from "./ExpandedImagePre
 import { resolveExternalWebLinkHost } from "./externalLinkContextMenu";
 import { useAssetUrlRefresh, useAssetUrlState } from "../../assets/assetUrls";
 import { OpenMediaLink } from "../media/OpenMediaLink";
-import { MediaActions, type MediaActionSource, useMediaActions } from "../media/MediaActions";
+import {
+  buildImageCitationAnchor,
+  MediaActions,
+  type ImageCommentTarget,
+  type MediaActionSource,
+  useMediaActions,
+} from "../media/MediaActions";
 import type { AttachPreviewFile } from "../media/mediaContent";
 import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
 import { isContextMenuOpen } from "../../contextMenuFallback";
@@ -48,6 +55,7 @@ interface ExpandedImageDialogProps {
   preview: ExpandedImagePreview;
   onClose: () => void;
   onAttachFile?: AttachPreviewFile | undefined;
+  onCommentOnImage?: ((target: ImageCommentTarget) => void) | undefined;
 }
 
 function AttachPreviewFileButton(props: {
@@ -79,6 +87,46 @@ function AttachPreviewFileButton(props: {
       label={label}
     >
       <MessageSquarePlusIcon aria-hidden="true" />
+    </SharedTooltipTrigger>
+  );
+}
+
+function CommentOnImageButton(props: {
+  readonly source: MediaActionSource;
+  readonly disabled: boolean;
+  readonly anchorElement?: HTMLElement | null | undefined;
+  readonly onComment: (target: ImageCommentTarget) => void;
+}) {
+  const gt = useGT();
+  const { readAttachmentFile, canReadMedia } = useMediaActions(props.source);
+  const disabled = props.disabled || !canReadMedia;
+  const label = gt`Comment on image`;
+  return (
+    <SharedTooltipTrigger
+      render={
+        <Button
+          type="button"
+          aria-label={label}
+          aria-disabled={disabled}
+          onClick={() => {
+            if (disabled) return;
+            const citationTarget = props.anchorElement?.isConnected
+              ? buildImageCitationAnchor(props.anchorElement)
+              : undefined;
+            props.onComment({
+              source: props.source,
+              readFile: readAttachmentFile,
+              sourceAnchor: citationTarget?.sourceAnchor,
+              messageId: citationTarget?.messageId,
+            });
+          }}
+          size="icon"
+          variant="media-action"
+        />
+      }
+      label={label}
+    >
+      <MessageSquareTextIcon aria-hidden="true" />
     </SharedTooltipTrigger>
   );
 }
@@ -133,6 +181,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   preview,
   onClose,
   onAttachFile,
+  onCommentOnImage,
 }: ExpandedImageDialogProps) {
   const gt = useGT();
   const [imageOffset, setImageOffset] = useState(0);
@@ -333,7 +382,11 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
             <ChevronLeftIcon className="size-5" />
           </Button>
         )}
-        <MediaActions source={actionsSource} showTooltip={false}>
+        <MediaActions
+          source={actionsSource}
+          showTooltip={false}
+          allowComposerActions={Boolean(onAttachFile || onCommentOnImage)}
+        >
           <div className="relative isolate z-10 flex max-h-full max-w-[var(--media-width)] flex-col items-center">
             <div
               className={cn(
@@ -383,6 +436,17 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                     (!isVideo && failedImageSrc === item.src)
                   }
                   onAttach={onAttachFile}
+                />
+              ) : null}
+              {!isVideo && onCommentOnImage ? (
+                <CommentOnImageButton
+                  source={actionsSource}
+                  anchorElement={returnFocus.target}
+                  disabled={
+                    (item.src === null && actionsSource.asset === undefined) ||
+                    failedImageSrc === item.src
+                  }
+                  onComment={onCommentOnImage}
                 />
               ) : null}
               {item.edit && !isVideo ? (
@@ -510,7 +574,7 @@ export function openExpandedImagePreview(
   setExpandedImagePreview({ threadKey, preview, fromTimeline });
 }
 
-function closeExpandedImagePreview(): void {
+export function closeExpandedImagePreview(): void {
   setExpandedImagePreview(null);
 }
 
@@ -523,9 +587,11 @@ registerChatOverlay((shown) => {
 export function ExpandedImageDialogHost({
   threadKey,
   onAttachFile,
+  onCommentOnImage,
 }: {
   readonly threadKey: string;
   readonly onAttachFile?: AttachPreviewFile | undefined;
+  readonly onCommentOnImage?: ((target: ImageCommentTarget) => void) | undefined;
 }) {
   const state = useAtomValue(expandedImagePreviewAtom);
   if (state?.threadKey !== threadKey) return null;
@@ -536,6 +602,7 @@ export function ExpandedImageDialogHost({
       preview={preview}
       onClose={closeExpandedImagePreview}
       onAttachFile={fromTimeline ? onAttachFile : undefined}
+      onCommentOnImage={fromTimeline ? onCommentOnImage : undefined}
     />
   );
 }

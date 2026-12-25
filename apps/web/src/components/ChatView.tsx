@@ -87,7 +87,7 @@ import {
   AuthPreviewOperateScope,
   AuthTerminalOperateScope,
 } from "@t3tools/contracts/auth";
-import type { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type EnvironmentId, MessageId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
 import type {
   ResponseContextRecord,
@@ -377,7 +377,12 @@ import {
   type ComposerPromptHistory,
 } from "./chat/composerPromptHistory";
 import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
-import { ExpandedImageDialogHost, openExpandedImagePreview } from "./chat/ExpandedImageDialog";
+import {
+  closeExpandedImagePreview,
+  ExpandedImageDialogHost,
+  openExpandedImagePreview,
+} from "./chat/ExpandedImageDialog";
+import { MediaComposerActionsContext, type ImageCommentTarget } from "./media/MediaActions";
 import { pendingDraftWork } from "./chat/pendingDraftWork";
 import {
   BranchRestoreConfirmHost,
@@ -3836,6 +3841,61 @@ export default function ChatView(props: ChatViewProps) {
         pendingDraftWork.end(draftKey);
       });
   });
+  const onCommentOnImage = useStableCallback(async (target: ImageCommentTarget) => {
+    if (!canAttachPreviewFile) return;
+    closeExpandedImagePreview();
+    const draftStore = useComposerDraftStore.getState();
+    const beforeImageIds = new Set(
+      (draftStore.getComposerDraft(composerDraftTarget)?.images ?? []).map((image) => image.id),
+    );
+    await onAttachPreviewFile(target.readFile);
+    const addedImageIds = (
+      useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.images ?? []
+    )
+      .filter((image) => !beforeImageIds.has(image.id))
+      .map((image) => image.id);
+    const onCancel =
+      addedImageIds.length > 0
+        ? () => {
+            const store = useComposerDraftStore.getState();
+            for (const imageId of addedImageIds) {
+              store.removeImage(composerDraftTarget, imageId);
+            }
+          }
+        : undefined;
+    const citationText = target.source.name.trim() || "image";
+    const citation: AssistantCitation = {
+      version: 1,
+      environmentId,
+      threadId,
+      messageId: MessageId.make(target.messageId ?? "image"),
+      text: citationText,
+      start: 0,
+      end: citationText.length,
+      prefix: "",
+      suffix: "",
+    };
+    const fallbackRange = document.createRange();
+    fallbackRange.selectNodeContents(document.body);
+    const sourceAnchor: AssistantCitationSourceAnchor = target.sourceAnchor?.source.isConnected
+      ? {
+          ...target.sourceAnchor,
+          highlight: false,
+          ...(onCancel ? { onCancel } : {}),
+        }
+      : {
+          // A disconnected anchor falls back to anchoring the popover on the citation chip itself.
+          source: document.createElement("span"),
+          range: fallbackRange,
+          viewport: document.documentElement,
+          highlight: false,
+          ...(onCancel ? { onCancel } : {}),
+        };
+    composerRef.current?.citeAssistantText(citation, sourceAnchor);
+  });
+  const mediaComposerActions = canAttachPreviewFile
+    ? { onAttachFile: onAttachPreviewFile, onCommentOnImage }
+    : {};
   const steerShortcuts = effectiveShortcutsForCommand(keybindings, "thread.steerQueuedMessage", {
     context: { terminalFocus: false },
   });
@@ -5022,6 +5082,7 @@ export default function ChatView(props: ChatViewProps) {
       <ExpandedImageDialogHost
         threadKey={routeThreadKey}
         onAttachFile={canAttachPreviewFile ? onAttachPreviewFile : undefined}
+        onCommentOnImage={canAttachPreviewFile ? onCommentOnImage : undefined}
       />
     </div>
   );
@@ -5032,7 +5093,9 @@ export default function ChatView(props: ChatViewProps) {
       checkpoints={serverProjection?.checkpoints}
       checkpointScopes={serverProjection?.checkpointScopes}
     >
-      {content}
+      <MediaComposerActionsContext value={mediaComposerActions}>
+        {content}
+      </MediaComposerActionsContext>
     </FileMetadataThreadProvider>
   );
 }

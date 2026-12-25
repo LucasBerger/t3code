@@ -21,7 +21,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ContextMenuItem, ContextMenuSource } from "@t3tools/contracts/ipc";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useMessages, msg } from "gt-react";
-import { useRef, useState, type ReactElement } from "react";
+import { createContext, use, useRef, useState, type ReactElement } from "react";
 
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import { readLocalApi } from "../../localApi";
@@ -34,8 +34,40 @@ import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { canCopyFiles, copyFileToClipboard } from "../files/useFileCopy";
-import { downloadMedia, readMediaBlob, readMediaPng } from "./mediaContent";
+import { downloadMedia, readMediaBlob, readMediaPng, type AttachPreviewFile } from "./mediaContent";
+import type { AssistantCitationSourceAnchor } from "../../lib/assistantTextSelection";
 import { focusedClipboard } from "../../threadPopoutStore";
+
+export interface ImageCommentTarget {
+  readonly source: MediaActionSource;
+  readonly readFile: () => Promise<File>;
+  readonly sourceAnchor?: AssistantCitationSourceAnchor | undefined;
+  readonly messageId?: string | undefined;
+}
+
+export interface MediaComposerActions {
+  readonly onAttachFile?: AttachPreviewFile | undefined;
+  readonly onCommentOnImage?: ((target: ImageCommentTarget) => void) | undefined;
+}
+
+export const MediaComposerActionsContext = createContext<MediaComposerActions>({});
+
+export function buildImageCitationAnchor(element: HTMLElement): {
+  sourceAnchor?: AssistantCitationSourceAnchor | undefined;
+  messageId?: string | undefined;
+} {
+  const source = element.closest<HTMLElement>("[data-assistant-citation-source]") ?? element;
+  const messageId = source.getAttribute("data-assistant-citation-source") ?? undefined;
+  const viewport =
+    source.closest<HTMLElement>("[data-assistant-citation-viewport]") ??
+    element.ownerDocument?.documentElement;
+  if (!viewport || !element.ownerDocument?.createRange) return { messageId };
+  const range = element.ownerDocument.createRange();
+  range.selectNode(element);
+  return { sourceAnchor: { source, range, viewport, highlight: false }, messageId };
+}
+
+type MediaMenuActionId = MediaActionId | "add-to-chat" | "comment-on-image";
 
 export interface MediaActionSource {
   readonly kind: "image" | "video";
@@ -158,20 +190,39 @@ export function MediaActions({
   source,
   children,
   showTooltip = true,
+  allowComposerActions = true,
 }: {
   source: MediaActionSource;
   children: ReactElement;
   showTooltip?: boolean;
+  allowComposerActions?: boolean;
 }) {
   const m = useMessages();
-  const { save, copyImage, canCopyFile, copyFile, canReadMedia, assertCanReadMedia } =
-    useMediaActions(source);
+  const composerActions = use(MediaComposerActionsContext);
+  const onAttachFile = allowComposerActions ? composerActions.onAttachFile : undefined;
+  const onCommentOnImage = allowComposerActions ? composerActions.onCommentOnImage : undefined;
+  const {
+    save,
+    copyImage,
+    canCopyFile,
+    copyFile,
+    readAttachmentFile,
+    canReadMedia,
+    assertCanReadMedia,
+  } = useMediaActions(source);
   const [tooltipOpen, setTooltipOpen] = useState(false);
   const menuOpen = useRef(false);
   const reference = source.reference;
   const tooltip = reference?.kind === "file" ? reference.path : (reference?.url ?? source.name);
 
-  const showMenu = async (position: { x: number; y: number }, menuSource: ContextMenuSource) => {
+  const showMenu = async (
+    position: { x: number; y: number },
+    menuSource: ContextMenuSource,
+    citationTarget?: {
+      sourceAnchor?: AssistantCitationSourceAnchor | undefined;
+      messageId?: string | undefined;
+    },
+  ) => {
     const api = readLocalApi();
     if (!api || menuOpen.current) return;
     menuOpen.current = true;
@@ -185,7 +236,21 @@ export function MediaActions({
         typeof navigator !== "undefined" &&
         Boolean(focusedClipboard()?.write) &&
         typeof ClipboardItem !== "undefined";
-      const items: ContextMenuItem<MediaActionId>[] = [];
+      const items: ContextMenuItem<MediaMenuActionId>[] = [];
+      if (onAttachFile) {
+        items.push({
+          id: "add-to-chat",
+          label: m(msg("Add to chat")),
+          disabled: unavailable,
+        });
+      }
+      if (isImage && onCommentOnImage) {
+        items.push({
+          id: "comment-on-image",
+          label: m(msg("Comment on image")),
+          disabled: unavailable,
+        });
+      }
       if (reference?.kind === "file") {
         items.push({ id: "copy-full-path", label: m(msg("Copy full path")) });
         if (reference.relativePath)
@@ -218,21 +283,25 @@ export function MediaActions({
       const action = await api.contextMenu.show(items, position, menuSource);
       if (!action) return;
       failureTitle =
-        action === "copy-full-path"
-          ? m(msg("Could not copy full path"))
-          : action === "copy-relative-path"
-            ? m(msg("Could not copy relative path"))
-            : action === "copy-url"
-              ? m(msg("Could not copy url"))
-              : action === "open-file"
-                ? m(msg("Could not open in file viewer"))
-                : action === "save"
-                  ? isImage
-                    ? m(msg("Could not save image"))
-                    : m(msg("Could not save video"))
-                  : action === "copy-image"
-                    ? m(msg("Could not copy image"))
-                    : m(msg("Could not complete media action"));
+        action === "add-to-chat"
+          ? m(msg("Unable to add to chat"))
+          : action === "comment-on-image"
+            ? m(msg("Could not comment on image"))
+            : action === "copy-full-path"
+              ? m(msg("Could not copy full path"))
+              : action === "copy-relative-path"
+                ? m(msg("Could not copy relative path"))
+                : action === "copy-url"
+                  ? m(msg("Could not copy url"))
+                  : action === "open-file"
+                    ? m(msg("Could not open in file viewer"))
+                    : action === "save"
+                      ? isImage
+                        ? m(msg("Could not save image"))
+                        : m(msg("Could not save video"))
+                      : action === "copy-image"
+                        ? m(msg("Could not copy image"))
+                        : m(msg("Could not complete media action"));
       const text =
         action === "copy-full-path" && reference?.kind === "file"
           ? reference.path
@@ -258,6 +327,17 @@ export function MediaActions({
                 failureMessage: msg("Failed to copy URL to the clipboard."),
               },
         );
+      } else if (action === "add-to-chat") {
+        assertCanReadMedia();
+        await onAttachFile?.(readAttachmentFile);
+      } else if (action === "comment-on-image") {
+        assertCanReadMedia();
+        onCommentOnImage?.({
+          source,
+          readFile: readAttachmentFile,
+          sourceAnchor: citationTarget?.sourceAnchor,
+          messageId: citationTarget?.messageId,
+        });
       } else if (action === "open-file") {
         assertCanReadMedia();
         source.onOpenFile?.();
@@ -300,11 +380,16 @@ export function MediaActions({
           event.preventDefault();
           event.stopPropagation();
           const bounds = event.currentTarget.getBoundingClientRect();
+          const citationTarget =
+            typeof HTMLElement !== "undefined" && event.currentTarget instanceof HTMLElement
+              ? buildImageCitationAnchor(event.currentTarget)
+              : undefined;
           void showMenu(
             event.clientX === 0 && event.clientY === 0
               ? { x: bounds.left, y: bounds.bottom }
               : { x: event.clientX, y: event.clientY },
             contextMenuSourceOf(event),
+            citationTarget,
           );
         }}
         onKeyDown={(event) => {
@@ -316,7 +401,11 @@ export function MediaActions({
           event.preventDefault();
           event.stopPropagation();
           const bounds = event.currentTarget.getBoundingClientRect();
-          void showMenu({ x: bounds.left, y: bounds.bottom }, "keyboard");
+          const citationTarget =
+            typeof HTMLElement !== "undefined" && event.currentTarget instanceof HTMLElement
+              ? buildImageCitationAnchor(event.currentTarget)
+              : undefined;
+          void showMenu({ x: bounds.left, y: bounds.bottom }, "keyboard", citationTarget);
         }}
       />
       <TooltipPopup variant={reference?.kind === "file" ? "path" : "code"}>{tooltip}</TooltipPopup>
