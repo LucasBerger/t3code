@@ -48,7 +48,7 @@ import {
   transportHasStoredSecrets,
 } from "./mcpServerForm.ts";
 import type { AtomCommandResult } from "./state/runtime.ts";
-import { type createServerEnvironmentAtoms, writeAgentMcpServerOff } from "./state/server.ts";
+import { type createServerEnvironmentAtoms, agentMcpServerOffPatch } from "./state/server.ts";
 import {
   configOf,
   type EnvironmentMcpFailures,
@@ -925,26 +925,16 @@ export function toolCellNote({
 type EnvironmentCommands = (environmentId: EnvironmentId) => McpServerCommands;
 
 async function writeAgentNames(
-  { environmentId, settings, agentMcpServerUpdates }: ToolsEnvironment,
+  { agentMcpServerUpdates }: ToolsEnvironment,
   names: ReadonlyArray<string>,
   off: boolean,
   { save }: McpServerCommands,
 ): Promise<AtomCommandResult<unknown, unknown> | RefusedWrite> {
   let result: AtomCommandResult<unknown, unknown> | RefusedWrite = GONE;
-  // An older server takes the whole list, and its settings lag a write, so each builds on the last.
-  let current = settings?.disabledAgentMcpServers ?? [];
   for (const name of names) {
     result = agentMcpServerUpdates
       ? await save({ setAgentMcpServerOff: { name, off } })
-      : await writeAgentMcpServerOff(
-          environmentId,
-          current,
-          { server: name, off },
-          (disabledAgentMcpServers) => {
-            current = disabledAgentMcpServers;
-            return save({ disabledAgentMcpServers });
-          },
-        );
+      : await save((latest) => agentMcpServerOffPatch(latest, { server: name, off }));
     if (result._tag === "Failure") return result;
   }
   return result;
@@ -1024,6 +1014,20 @@ async function writeCell(
   }
 }
 
+/** Whether `buildToolRows` has nothing left to make the row from once these are removed. */
+export const toolRemovalClearsRow = (row: ToolRow, removed: ReadonlyArray<ToolCell>) =>
+  row.cells.every((cell) => {
+    const { environment, config, project, failures } = cell;
+    if (cell.copies.length > 0 || cell.agentNamesOff.length > 0) return false;
+    if (!removed.includes(cell)) return config === undefined && failures.length === 0;
+    // The server drops the failures of a config that's removed, but not an agent's own.
+    if (failures.some(({ definedBy }) => definedBy === "agent")) return false;
+    if (project !== undefined || environment.settings === null) return true;
+    // `agentNamesOff` leaves out a name for as long as T3 has a server by it.
+    const { [row.name]: _removed, ...mcpServers } = environment.settings.mcpServers;
+    return !isAgentMcpServerOff({ ...environment.settings, mcpServers }, row.name);
+  });
+
 /** The cells "Remove server" clears, and the environments that keep it because they're locked. */
 export function toolRemoval(row: ToolRow, projectSelected: boolean) {
   const added = row.cells.filter((cell) => cell.config !== undefined);
@@ -1031,10 +1035,6 @@ export function toolRemoval(row: ToolRow, projectSelected: boolean) {
   return {
     cells,
     kept: added.filter((cell) => !cells.includes(cell)).map((cell) => cell.environment),
-    /** Nothing is left to show once it's done: no agent has a copy, and none is turned off. */
-    clearsRow:
-      cells.length === added.length &&
-      row.cells.every((cell) => cell.copies.length === 0 && cell.agentNamesOff.length === 0),
   };
 }
 
